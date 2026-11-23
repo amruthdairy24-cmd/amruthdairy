@@ -217,6 +217,90 @@ export async function POST(request: Request) {
           return NextResponse.json({ success: true, message: 'Product order processed successfully' });
         }
 
+        const notes = payment?.notes || order?.notes || {};
+        if (notes.order_type === 'standalone_product') {
+          console.log(`[Razorpay Webhook] Standalone product payment received but order not pre-created for ${orderId}. Auto-recovering...`);
+
+          let custName = notes.customer_name || 'Customer';
+          let custPhone = notes.customer_phone || payment?.contact || '';
+          let custArea = notes.customer_area || 'Mangaluru';
+
+          let customerId: string | null = null;
+          if (custPhone) {
+            const cleanPhone = custPhone.replace(/\D/g, '').slice(-10);
+            const { data: matchedProfile } = await adminClient
+              .from('profiles')
+              .select('id')
+              .ilike('phone', `%${cleanPhone}%`)
+              .maybeSingle();
+            if (matchedProfile) customerId = matchedProfile.id;
+          }
+
+          if (!customerId) {
+            const { data: firstProfile } = await adminClient
+              .from('profiles')
+              .select('id')
+              .limit(1)
+              .single();
+            if (firstProfile) customerId = firstProfile.id;
+          }
+
+          const tomorrow = new Date();
+          tomorrow.setDate(tomorrow.getDate() + 1);
+          const deliveryDate = tomorrow.toISOString().split('T')[0];
+
+          const fullNotes = `Name: ${custName} | Phone: ${custPhone} | Area: ${custArea} | Razorpay Order ID: ${orderId} | Payment ID: ${paymentId}`;
+
+          const { data: recoveredOrder, error: recoveredErr } = await adminClient
+            .from('product_orders')
+            .insert({
+              customer_id: customerId,
+              total_amount: amount,
+              item_count: notes.items_count ? Number(notes.items_count) : 1,
+              status: 'confirmed',
+              delivery_date: deliveryDate,
+              delivery_notes: fullNotes,
+              payment_status: 'paid'
+            })
+            .select()
+            .single();
+
+          if (!recoveredErr && recoveredOrder) {
+            if (customerId) {
+              await adminClient.from('payments').insert({
+                customer_id: customerId,
+                amount: amount,
+                payment_type: 'product',
+                method: method,
+                status: 'success',
+                razorpay_order_id: orderId,
+                razorpay_payment_id: paymentId,
+                paid_at: new Date().toISOString(),
+                is_manual: false
+              });
+            }
+
+            sendAdminNewProductOrderEmail({
+              orderId: recoveredOrder.id,
+              totalAmount: amount,
+              customerName: custName,
+              customerPhone: custPhone,
+              customerArea: custArea,
+              deliveryAddress: 'Auto-recovered from Razorpay Webhook',
+              deliveryDate: deliveryDate,
+              paymentId: paymentId,
+              items: [{
+                product_name: 'Standalone Product Order (Auto-recovered)',
+                unit_price: amount,
+                quantity: notes.items_count ? Number(notes.items_count) : 1,
+                subtotal: amount
+              }]
+            }).catch(e => console.error('[Razorpay Webhook] Auto-recovered email error:', e));
+
+            return NextResponse.json({ success: true, message: 'Product order auto-recovered successfully' });
+          }
+        }
+
         console.warn(`[Razorpay Webhook] Unhandled order ID: ${orderId}. No matching subscription, billing, or product record found.`);
         return NextResponse.json({ success: true, message: 'Unhandled order ID' });
       }

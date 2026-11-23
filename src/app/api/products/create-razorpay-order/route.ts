@@ -147,7 +147,7 @@ export async function POST(request: Request) {
             customer_id: customerId,
             total_amount: totalAmount,
             item_count: validatedItems.length,
-            status: 'pending',
+            status: 'confirmed',
             delivery_date: deliveryDate,
             delivery_notes: fullNotes,
             payment_status: 'pending'
@@ -155,14 +155,19 @@ export async function POST(request: Request) {
           .select()
           .single();
 
-        if (!orderInsertErr && orderRecord) {
+        if (orderInsertErr) {
+          console.error('[create-razorpay-order] Order pre-creation error:', orderInsertErr.message);
+        } else if (orderRecord) {
           pendingOrderId = orderRecord.id;
           const orderItemsWithId = validatedItems.map(item => ({
             order_id: orderRecord.id,
             ...item
           }));
 
-          await adminSupabase.from('product_order_items').insert(orderItemsWithId);
+          const { error: itemsInsertErr } = await adminSupabase.from('product_order_items').insert(orderItemsWithId);
+          if (itemsInsertErr) {
+            console.error('[create-razorpay-order] Order items pre-creation error:', itemsInsertErr.message);
+          }
         }
       } catch (dbErr) {
         console.warn('[create-razorpay-order] Could not pre-create pending order:', dbErr);
