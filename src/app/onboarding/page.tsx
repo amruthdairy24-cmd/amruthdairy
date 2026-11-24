@@ -791,7 +791,7 @@ export default function OnboardingPage() {
                       {/* Quantity selector */}
                       <div className="flex flex-col gap-1.5">
                         <label className="text-xs font-bold text-slate-600 dark:text-slate-300">Daily Milk Quantity</label>
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
                           {QUANTITY_OPTIONS.map(({ litres, label }) => {
                             const qtyMonthly = Object.keys(milkPrices).length > 0
                               ? calculateMonthlyAmount(

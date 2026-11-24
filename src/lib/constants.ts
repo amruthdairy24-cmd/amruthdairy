@@ -19,6 +19,8 @@ export const QUANTITY_OPTIONS = [
   { litres: 1.0, label: '1 L' },
   { litres: 1.5, label: '1.5 L' },
   { litres: 2.0, label: '2 L' },
+  { litres: 2.5, label: '2.5 L' },
+  { litres: 3.0, label: '3 L' },
 ] as const
 
 /**
@@ -29,7 +31,7 @@ export const EXTRA_MILK_OPTIONS = [0.5, 1.0, 1.5] as const
 /**
  * Allowed subscription quantity values (for validation).
  */
-export const ALLOWED_QUANTITIES = [0.5, 1.0, 1.5, 2.0] as const
+export const ALLOWED_QUANTITIES = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0] as const
 
 /**
  * Skip / Extra milk ordering deadline in IST (24hr format).

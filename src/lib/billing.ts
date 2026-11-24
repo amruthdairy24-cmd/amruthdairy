@@ -336,7 +336,10 @@ const DEFAULT_TIER_PRICES = {
   "1.0": 80,
   "1.5": 120,
   "2": 160,
-  "2.0": 160
+  "2.0": 160,
+  "2.5": 200,
+  "3": 240,
+  "3.0": 240
 };
 
 export function calculateDailyRate(

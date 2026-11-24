@@ -256,6 +256,47 @@ export async function POST(request: Request) {
     // Fetch the inserted billing month id for the response
     const billingMonthId = (await adminSupabase.from('billing_months').select('id').eq('subscription_id', subscription.id).order('created_at', { ascending: false }).limit(1).single()).data?.id;
 
+    // 8b. Save excluded dates & sync to skip_requests so customer sees them in Skip List on website
+    if (excluded_dates && Array.isArray(excluded_dates) && excluded_dates.length > 0) {
+      try {
+        const excludedDatesRecords = excluded_dates.map((dStr: string) => ({
+          subscription_id: subscription.id,
+          customer_id: user.id,
+          excluded_date: dStr,
+          reason: 'customer_selected'
+        }));
+        await adminSupabase.from('subscription_excluded_dates').insert(excludedDatesRecords);
+
+        // Pre-scheduled skips: credit_amount is 0 because the monthly amount was already discounted upfront
+        const skipRecords = excluded_dates.map((dStr: string) => ({
+          subscription_id: subscription.id,
+          customer_id: user.id,
+          skip_date: dStr,
+          deadline: new Date(`${dStr}T00:00:00Z`).toISOString(),
+          status: 'confirmed',
+          credit_amount: 0,
+          credit_month: `${dStr.slice(0, 7)}-01`
+        }));
+        await adminSupabase.from('skip_requests').upsert(skipRecords, { onConflict: 'subscription_id,skip_date' });
+
+        // Upsert into daily_delivery_sheet so delivery operations recognize skipped days
+        const deliveryRows = excluded_dates.map((dStr: string) => ({
+          delivery_date: dStr,
+          customer_id: user.id,
+          subscription_id: subscription.id,
+          regular_litres: Number(quantity) || 1,
+          extra_litres: 0,
+          total_litres: 0,
+          is_skip: true,
+          is_extra: false,
+          delivery_status: 'skipped'
+        }));
+        await adminSupabase.from('daily_delivery_sheet').upsert(deliveryRows, { onConflict: 'delivery_date,subscription_id' });
+      } catch (exErr) {
+        console.error('[subscription/new] Error syncing excluded dates to skip_requests:', exErr);
+      }
+    }
+
     // 9. Update waitlist to converted if the user was on the waitlist
     const { error: waitlistUpdateError } = await adminSupabase
       .from('waitlist')

@@ -272,6 +272,15 @@ export async function DELETE(request: Request) {
       }, { status: 404 });
     }
 
+    // Pre-scheduled booking exclusions were discounted upfront (credit_amount = 0).
+    // They cannot be un-skipped without billing; customer should order Extra Milk instead.
+    if (Number(existingSkip.credit_amount) === 0) {
+      return NextResponse.json({
+        success: false,
+        message: 'This delivery date was excluded during your plan booking and not billed. To receive milk on this day, please order Extra Milk from your dashboard.'
+      }, { status: 400 });
+    }
+
     // 1. UPDATE daily_delivery_sheet FIRST to clear the skip_id foreign key constraint
     const { data: existingDelivery } = await adminSupabase
       .from('daily_delivery_sheet')

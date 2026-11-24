@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { X, MessageCircle, Calendar, Milk } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { ALLOWED_QUANTITIES } from '@/lib/constants'
 
 interface NotifyModalProps {
   isOpen: boolean
@@ -150,7 +151,7 @@ export function NotifyModal({ isOpen, onClose, waitlistEntry, onSuccess }: Notif
                     onChange={e => setApprovedQuantity(Number(e.target.value))}
                     className="w-full h-11 pl-11 pr-4 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all shadow-sm appearance-none cursor-pointer"
                   >
-                    {[0.5, 1.0, 1.5, 2.0].map(q => (
+                    {ALLOWED_QUANTITIES.map(q => (
                       <option key={q} value={q}>{q} Litres</option>
                     ))}
                   </select>

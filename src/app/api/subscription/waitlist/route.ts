@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@/utils/supabase/server';
 import { createAdminClient } from '@/utils/supabase/admin';
+import { ALLOWED_QUANTITIES } from '@/lib/constants';
 
 const adminSupabase = createAdminClient();
 
@@ -22,7 +23,7 @@ export async function POST(request: Request) {
       }, { status: 400 });
     }
 
-    if (![0.5, 1.0, 1.5, 2.0].includes(quantity_litres)) {
+    if (!ALLOWED_QUANTITIES.includes(quantity_litres as any)) {
       return NextResponse.json({ success: false, message: 'Invalid quantity' }, { status: 400 });
     }
 

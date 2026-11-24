@@ -511,18 +511,24 @@ export default function SkipDayPage() {
               ) : (
                 <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[400px] overflow-y-auto pr-1">
                   {upcomingSkips.map((skip, idx) => {
-                    const cancellable = isSkipCancellable(skip.skip_date)
+                    const isPreScheduled = Number(skip.credit_amount) === 0
+                    const cancellable = isSkipCancellable(skip.skip_date) && !isPreScheduled
                     return (
                       <div key={idx} className="p-4 flex items-center justify-between hover:bg-slate-50/40 dark:hover:bg-slate-800/30 transition-colors gap-3">
                         <div className="flex items-center gap-3 flex-1 min-w-0">
-                          <div className="w-8.5 h-8.5 rounded-xl bg-rose-500/10 text-rose-500 flex items-center justify-center flex-shrink-0">
+                          <div className={cn(
+                            "w-8.5 h-8.5 rounded-xl flex items-center justify-center flex-shrink-0",
+                            isPreScheduled ? "bg-amber-500/10 text-amber-500" : "bg-rose-500/10 text-rose-500"
+                          )}>
                             <CalendarDays size={15} />
                           </div>
                           <div className="text-left min-w-0">
                             <p className="text-[13.5px] font-bold text-slate-800 dark:text-slate-200 leading-none truncate">
                               {new Date(skip.skip_date).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}
                             </p>
-                            <p className="text-[10.5px] font-medium text-slate-400 dark:text-slate-500 mt-1 truncate">Credit applied to next bill</p>
+                            <p className="text-[10.5px] font-medium text-slate-400 dark:text-slate-500 mt-1 truncate">
+                              {isPreScheduled ? "Excluded during monthly plan booking" : "Credit applied to next bill"}
+                            </p>
                           </div>
                         </div>
                         
@@ -540,11 +546,21 @@ export default function SkipDayPage() {
                         )}
                         
                         <div className="text-right flex-shrink-0 flex flex-col items-end gap-1">
-                          <span className="inline-flex text-[9px] font-extrabold text-green-700 bg-green-500/10 px-2 py-0.5 rounded-full border border-green-200/15">
-                            Confirmed
+                          <span className={cn(
+                            "inline-flex text-[9px] font-extrabold px-2 py-0.5 rounded-full border",
+                            isPreScheduled
+                              ? "text-amber-700 bg-amber-500/10 border-amber-200/20"
+                              : "text-green-700 bg-green-500/10 border-green-200/15"
+                          )}>
+                            {isPreScheduled ? "Pre-Scheduled" : "Confirmed"}
                           </span>
-                          <p className="text-[11.5px] font-extrabold text-emerald-650 dark:text-emerald-500 font-mono leading-none">
-                            +₹{skip.credit_amount.toFixed(2)}
+                          <p className={cn(
+                            "text-[11.5px] font-extrabold font-mono leading-none",
+                            isPreScheduled
+                              ? "text-slate-500 dark:text-slate-400"
+                              : "text-emerald-650 dark:text-emerald-500"
+                          )}>
+                            {isPreScheduled ? "Plan Discount" : `+₹${Number(skip.credit_amount).toFixed(2)}`}
                           </p>
                         </div>
                       </div>

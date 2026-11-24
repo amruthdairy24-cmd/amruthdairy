@@ -9,6 +9,7 @@ import { ArrowLeft, CheckCircle, Calendar, ShieldCheck, ChevronDown } from 'luci
 import { motion, AnimatePresence } from 'framer-motion'
 import SubscriptionCalendar from '@/components/SubscriptionCalendar'
 import { calculateDailyRate, fetchMilkPricesClient, calculateNetDueFromCredits } from '@/lib/billing'
+import { ALLOWED_QUANTITIES } from '@/lib/constants'
 import { cn, getEarliestStartDateStr } from '@/lib/utils'
 import toast from 'react-hot-toast'
 import { useDashboardData } from '@/contexts/DashboardDataContext'
@@ -390,8 +391,8 @@ function RenewContent() {
           <label className="block text-sm font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wide">
             Daily Milk Quantity
           </label>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            {[0.5, 1, 1.5, 2].map((vol) => (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            {ALLOWED_QUANTITIES.map((vol) => (
               <button
                 key={vol}
                 onClick={() => setQuantity(vol)}

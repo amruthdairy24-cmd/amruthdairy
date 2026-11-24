@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@/utils/supabase/server';
 import { createAdminClient } from '@/utils/supabase/admin';
 import { fetchMilkPrices, calculateDailyRate, calculateMonthlyAmount, resolveSubscriptionState } from '@/lib/billing';
+import { ALLOWED_QUANTITIES } from '@/lib/constants';
 import { formatInTimeZone } from 'date-fns-tz';
 
 const adminSupabase = createAdminClient();
@@ -21,7 +22,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, message: 'new_quantity is required' }, { status: 400 });
     }
 
-    if (![0.5, 1.0, 1.5, 2.0].includes(new_quantity)) {
+    if (!ALLOWED_QUANTITIES.includes(new_quantity as any)) {
       return NextResponse.json({ success: false, message: 'Invalid quantity amount' }, { status: 400 });
     }
 

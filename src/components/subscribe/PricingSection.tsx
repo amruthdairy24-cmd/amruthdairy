@@ -79,6 +79,32 @@ export const PLANS: PlanItem[] = [
       btnStyle: 'bg-amber-50 text-amber-700 hover:bg-amber-100 border border-amber-200/80',
     },
   },
+  {
+    litres: 2.5,
+    label: '2½ Litres / Day',
+    tag: 'CUSTOM',
+    desc: 'For high daily requirements',
+    icon: Home,
+    colorTheme: {
+      iconBg: 'bg-indigo-50 border-indigo-100',
+      iconColor: 'text-indigo-600',
+      tagColor: 'text-indigo-600',
+      btnStyle: 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200/80',
+    },
+  },
+  {
+    litres: 3.0,
+    label: '3 Litres / Day',
+    tag: 'BULK',
+    desc: 'Maximum fresh daily supply',
+    icon: Sparkles,
+    colorTheme: {
+      iconBg: 'bg-rose-50 border-rose-100',
+      iconColor: 'text-rose-600',
+      tagColor: 'text-rose-600',
+      btnStyle: 'bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200/80',
+    },
+  },
 ]
 
 export interface PricingSectionProps {

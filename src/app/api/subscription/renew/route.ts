@@ -26,7 +26,7 @@ export async function POST(request: Request) {
     // 1. Get existing subscription
     const { data: existingSub } = await adminSupabase
       .from('subscriptions')
-      .select('id, status, plan_type, end_date')
+      .select('id, status, plan_type, end_date, quantity_litres')
       .eq('customer_id', user.id)
       .single();
 
@@ -232,6 +232,16 @@ export async function POST(request: Request) {
       .delete()
       .eq('subscription_id', existingSub.id);
 
+    const targetMonthPrefix = target_month.slice(0, 7); // e.g. "2026-12"
+    // Clean up previous pre-scheduled (credit_amount = 0) skips for this target month
+    await adminSupabase
+      .from('skip_requests')
+      .delete()
+      .eq('subscription_id', existingSub.id)
+      .eq('credit_amount', 0)
+      .gte('skip_date', `${targetMonthPrefix}-01`)
+      .lte('skip_date', `${targetMonthPrefix}-31`);
+
     if (excluded_dates && excluded_dates.length > 0) {
       const excludedDatesRecords = excluded_dates.map((dStr: string) => ({
         subscription_id: existingSub.id,
@@ -241,6 +251,33 @@ export async function POST(request: Request) {
       await adminSupabase
         .from('subscription_excluded_dates')
         .insert(excludedDatesRecords);
+
+      // Sync to skip_requests so customer sees them in Skip List on website and delivery sheet
+      // Note: credit_amount is 0 because the monthly amount was already discounted upfront
+      const skipRecords = excluded_dates.map((dStr: string) => ({
+        subscription_id: existingSub.id,
+        customer_id: user.id,
+        skip_date: dStr,
+        deadline: new Date(`${dStr}T00:00:00Z`).toISOString(),
+        status: 'confirmed',
+        credit_amount: 0,
+        credit_month: `${dStr.slice(0, 7)}-01`
+      }));
+      await adminSupabase.from('skip_requests').upsert(skipRecords, { onConflict: 'subscription_id,skip_date' });
+
+      // Sync to daily_delivery_sheet so delivery operations recognize skipped days
+      const deliveryRows = excluded_dates.map((dStr: string) => ({
+        delivery_date: dStr,
+        customer_id: user.id,
+        subscription_id: existingSub.id,
+        regular_litres: Number(quantity) || existingSub.quantity_litres,
+        extra_litres: 0,
+        total_litres: 0,
+        is_skip: true,
+        is_extra: false,
+        delivery_status: 'skipped'
+      }));
+      await adminSupabase.from('daily_delivery_sheet').upsert(deliveryRows, { onConflict: 'delivery_date,subscription_id' });
     }
 
     // 8. Fetch the billing_month_id to return to the frontend
