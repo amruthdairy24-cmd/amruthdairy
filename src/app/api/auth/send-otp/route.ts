@@ -142,5 +142,5 @@ function hashOtp(otp: string): string {
     .digest('hex');
 }
 
-// Kept for backwards compatibility (verify-otp may import this)
-export const devRegistrationStore = new Map<string, { username: string; password: string }>();
+// Kept for backwards compatibility
+const devRegistrationStore = new Map<string, { username: string; password: string }>();
