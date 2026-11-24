@@ -101,7 +101,14 @@ export function ProductsClient({
 
   // Milk Pricing Modal State
   const [showMilkPriceModal, setShowMilkPriceModal] = useState(false)
-  const [milkPricesForm, setMilkPricesForm] = useState({ '0.5': '41', '1.0': '82', '1.5': '124', '2.0': '165' })
+  const [milkPricesForm, setMilkPricesForm] = useState<Record<string, string>>({
+    '0.5': '40',
+    '1.0': '80',
+    '1.5': '120',
+    '2.0': '160',
+    '2.5': '200',
+    '3.0': '240'
+  })
   const [isUpdatingPrice, setIsUpdatingPrice] = useState(false)
   const [priceMessage, setPriceMessage] = useState<{text: string, type: 'success' | 'error'} | null>(null)
 
@@ -157,7 +164,9 @@ export function ProductsClient({
       '0.5': activePricesToEdit['0.5']?.toString() || '40',
       '1.0': activePricesToEdit['1.0']?.toString() || activePricesToEdit['1']?.toString() || '80',
       '1.5': activePricesToEdit['1.5']?.toString() || '120',
-      '2.0': activePricesToEdit['2.0']?.toString() || activePricesToEdit['2']?.toString() || '160'
+      '2.0': activePricesToEdit['2.0']?.toString() || activePricesToEdit['2']?.toString() || '160',
+      '2.5': activePricesToEdit['2.5']?.toString() || '200',
+      '3.0': activePricesToEdit['3.0']?.toString() || activePricesToEdit['3']?.toString() || '240'
     })
     setShowMilkPriceModal(true)
   }
@@ -172,7 +181,9 @@ export function ProductsClient({
         '0.5': Number(milkPricesForm['0.5']),
         '1.0': Number(milkPricesForm['1.0']),
         '1.5': Number(milkPricesForm['1.5']),
-        '2.0': Number(milkPricesForm['2.0'])
+        '2.0': Number(milkPricesForm['2.0']),
+        '2.5': Number(milkPricesForm['2.5']),
+        '3.0': Number(milkPricesForm['3.0'])
       }
       
       if (Object.values(numPrices).some(val => isNaN(val) || val <= 0)) {
@@ -1130,6 +1141,28 @@ export function ProductsClient({
                     step="0.01" 
                     value={milkPricesForm['2.0']} 
                     onChange={(e) => setMilkPricesForm({...milkPricesForm, '2.0': e.target.value})} 
+                    className="w-full p-3.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-805 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/15 focus:border-blue-500 text-slate-900 dark:text-white text-base font-black font-mono transition-all" 
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-black text-slate-400 dark:text-slate-500 mb-1.5 uppercase tracking-widest">2.5 L Price (₹)</label>
+                  <input 
+                    required 
+                    type="number" 
+                    step="0.01" 
+                    value={milkPricesForm['2.5'] || '200'} 
+                    onChange={(e) => setMilkPricesForm({...milkPricesForm, '2.5': e.target.value})} 
+                    className="w-full p-3.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-805 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/15 focus:border-blue-500 text-slate-900 dark:text-white text-base font-black font-mono transition-all" 
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-black text-slate-400 dark:text-slate-500 mb-1.5 uppercase tracking-widest">3.0 L Price (₹)</label>
+                  <input 
+                    required 
+                    type="number" 
+                    step="0.01" 
+                    value={milkPricesForm['3.0'] || '240'} 
+                    onChange={(e) => setMilkPricesForm({...milkPricesForm, '3.0': e.target.value})} 
                     className="w-full p-3.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-805 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/15 focus:border-blue-500 text-slate-900 dark:text-white text-base font-black font-mono transition-all" 
                   />
                 </div>
