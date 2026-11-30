@@ -355,7 +355,11 @@ export async function GET(request: Request) {
       return true;
     });
 
-    const adjustments = upcoming_adjustments || [];
+    const adjustments = (upcoming_adjustments || []).filter((adj: any) => {
+      // Exclude adjustments targeted for billing months that are already paid
+      if (adj.target_month && paidMonthsSet.has(adj.target_month)) return false;
+      return true;
+    });
     const nextMonthAdjustments = adjustments.filter((adj: any) => adj.target_month === formattedNextMonth);
     const nextMonthExtras = unpaidUpcomingExtras.filter(extra => extra.charge_month === formattedNextMonth);
     const nextMonthCreditTotal = sumCreditAdjustments(nextMonthAdjustments);

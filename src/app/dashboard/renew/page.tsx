@@ -204,7 +204,7 @@ function RenewContent() {
   const totalAmount = dailyRate * daysToCharge;
   
   const pendingCharges = dashboardData?.next_month_summary?.total_pending_charges || 0;
-  const creditBalance = dashboardData?.next_month_summary?.total_credit_balance || 0;
+  const creditBalance = dashboardData?.next_month_summary?.credit_remaining ?? dashboardData?.next_month_summary?.total_credit_balance ?? 0;
   const netDue = Math.max(0, calculateNetDueFromCredits(totalAmount, creditBalance, pendingCharges));
 
   const handlePayment = async () => {

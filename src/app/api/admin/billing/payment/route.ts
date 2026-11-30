@@ -160,6 +160,14 @@ export async function POST(request: Request) {
 
       if (updateError) {
         console.error('[admin/billing/payment] Update invoice error:', updateError.message);
+      } else if (newStatus === 'paid' && invoice.billing_month) {
+        // Mark adjustments targeted for this month or earlier as applied
+        await adminClient
+          .from('billing_adjustments')
+          .update({ is_applied: true })
+          .eq('customer_id', customerId)
+          .lte('target_month', invoice.billing_month)
+          .eq('is_applied', false);
       }
     }
 
