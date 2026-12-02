@@ -18,10 +18,14 @@ import {
   ChevronRight,
   ChevronLeft,
   Image as ImageIcon,
+  Plus,
+  Minus,
+  ShoppingCart,
 } from 'lucide-react'
 import { ScrollReveal } from '@/components/ui/ScrollReveal'
 import { cn } from '@/lib/utils'
 import { useCart } from '@/contexts/CartContext'
+import toast from 'react-hot-toast'
 
 function getIcon(name: string | null | undefined) {
   switch (name) {
@@ -106,6 +110,7 @@ export function ProductsPreview() {
   const [milkPrice, setMilkPrice] = useState<number | null>(null)
   const [loading, setLoading] = useState(true)
   const [showAll, setShowAll] = useState(false)
+  const { cartItems, addToCart, updateQuantity, openCart } = useCart()
 
   useEffect(() => {
     Promise.all([
@@ -258,29 +263,123 @@ export function ProductsPreview() {
                         <div className="h-px bg-slate-100 dark:bg-slate-800/50 w-full mb-4 mt-auto" />
 
                         {/* Pricing & CTA */}
-                        <div className="flex items-center justify-between">
-                          {/* Price */}
-                          <div>
-                            <p className="text-[9px] font-extrabold text-slate-400 dark:text-slate-500 uppercase tracking-widest mb-0.5">
-                              Price
-                            </p>
-                            <p className="text-xl font-extrabold text-slate-950 dark:text-white font-mono-num leading-tight flex items-baseline">
-                              {displayPrice} 
-                              <span className="text-xs font-medium text-slate-500 dark:text-slate-400 ml-1">/ {displayUnit}</span>
-                            </p>
+                        <div className="space-y-3">
+                          <div className="flex items-center justify-between">
+                            {/* Price */}
+                            <div>
+                              <p className="text-[9px] font-extrabold text-slate-400 dark:text-slate-500 uppercase tracking-widest mb-0.5">
+                                Price
+                              </p>
+                              <p className="text-xl font-extrabold text-slate-950 dark:text-white font-mono-num leading-tight flex items-baseline">
+                                {displayPrice} 
+                                <span className="text-xs font-medium text-slate-500 dark:text-slate-400 ml-1">/ {displayUnit}</span>
+                              </p>
+                            </div>
+
+                            {product.is_subscription && (
+                              <Link
+                                href="/subscribe"
+                                className={cn(
+                                  "h-10 sm:h-11 px-4 sm:px-5 rounded-full text-xs sm:text-[13px] font-bold transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] inline-flex items-center justify-center gap-1.5 hover:scale-[1.03] active:scale-95 border-none cursor-pointer group/btn no-underline text-white",
+                                  BUTTON_CLASS
+                                )}
+                              >
+                                <span>Subscribe</span>
+                                <span className="text-[14px] font-normal transition-transform duration-300 group-hover/btn:translate-x-1">→</span>
+                              </Link>
+                            )}
                           </div>
 
-                          {/* CTA Button */}
-                          <Link
-                            href={product.is_subscription ? '/subscribe' : `/checkout?product_id=${product.id}`}
-                            className={cn(
-                              "h-10 sm:h-11 px-4 sm:px-5 rounded-full text-xs sm:text-[13px] font-bold transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] inline-flex items-center justify-center gap-1.5 hover:scale-[1.03] active:scale-95 border-none cursor-pointer group/btn no-underline text-white",
-                              BUTTON_CLASS
-                            )}
-                          >
-                            <span>{product.is_subscription ? 'Subscribe' : 'Buy Now'}</span>
-                            <span className="text-[14px] font-normal transition-transform duration-300 group-hover/btn:translate-x-1">→</span>
-                          </Link>
+                          {!product.is_subscription && (() => {
+                            const effectiveStock = typeof product.stock === 'number' ? product.stock : (product.stock_available ?? 0)
+                            const inCart = cartItems.find(ci => ci.id === product.id)
+
+                            if (effectiveStock <= 0) {
+                              return (
+                                <button
+                                  type="button"
+                                  disabled
+                                  className="w-full h-10 rounded-full text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-400 cursor-not-allowed"
+                                >
+                                  Out of Stock
+                                </button>
+                              )
+                            }
+
+                            return (
+                              <div className="flex items-center gap-2">
+                                {inCart ? (
+                                  <div className="flex items-center justify-between h-10 px-1.5 rounded-full border-2 border-[#02429C] bg-blue-50/70 dark:bg-blue-950/30 flex-1">
+                                    <button
+                                      type="button"
+                                      aria-label="Decrease quantity"
+                                      onClick={() => updateQuantity(product.id, inCart.quantity - 1)}
+                                      className="w-7 h-7 rounded-full bg-white dark:bg-slate-900 text-[#02429C] flex items-center justify-center shadow-xs hover:bg-blue-100 transition-colors cursor-pointer"
+                                    >
+                                      <Minus size={13} />
+                                    </button>
+                                    <span className="text-xs font-black text-[#02429C] dark:text-blue-300 px-1">
+                                      {inCart.quantity} in cart
+                                    </span>
+                                    <button
+                                      type="button"
+                                      aria-label="Increase quantity"
+                                      disabled={inCart.quantity >= effectiveStock}
+                                      onClick={() => updateQuantity(product.id, inCart.quantity + 1)}
+                                      className="w-7 h-7 rounded-full bg-white dark:bg-slate-900 text-[#02429C] flex items-center justify-center shadow-xs hover:bg-blue-100 transition-colors cursor-pointer disabled:opacity-40"
+                                    >
+                                      <Plus size={13} />
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      addToCart({
+                                        id: product.id,
+                                        name: product.name,
+                                        price: displayPrice,
+                                        unitPrice: Number(product.price),
+                                        unit: displayUnit,
+                                        image: product.image_url,
+                                        stock: effectiveStock
+                                      })
+                                      toast.success(`Added ${product.name} to cart`)
+                                    }}
+                                    className="h-10 px-3.5 rounded-full text-xs font-bold border border-[#02429C]/25 bg-blue-50/70 hover:bg-blue-100/80 text-[#02429C] inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer flex-1"
+                                  >
+                                    <ShoppingCart size={13} />
+                                    <span>Add to Cart</span>
+                                  </button>
+                                )}
+
+                                {inCart ? (
+                                  <button
+                                    type="button"
+                                    onClick={openCart}
+                                    className={cn(
+                                      "h-10 px-4 rounded-full text-xs font-bold transition-all inline-flex items-center justify-center gap-1 cursor-pointer border-none text-white shrink-0",
+                                      BUTTON_CLASS
+                                    )}
+                                  >
+                                    <span>Checkout</span>
+                                    <span>→</span>
+                                  </button>
+                                ) : (
+                                  <Link
+                                    href={`/checkout?product_id=${product.id}`}
+                                    className={cn(
+                                      "h-10 px-4 rounded-full text-xs font-bold transition-all duration-300 inline-flex items-center justify-center gap-1 hover:scale-[1.03] active:scale-95 border-none cursor-pointer group/btn no-underline text-white shrink-0",
+                                      BUTTON_CLASS
+                                    )}
+                                  >
+                                    <span>Buy Now</span>
+                                    <span className="text-[13px] font-normal transition-transform duration-300 group-hover/btn:translate-x-0.5">→</span>
+                                  </Link>
+                                )}
+                              </div>
+                            )
+                          })()}
                         </div>
                       </div>
 

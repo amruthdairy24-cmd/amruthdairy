@@ -159,9 +159,10 @@ export async function POST(request: Request) {
                 .eq('id', item.product_id)
                 .single();
               if (prod) {
+                const updatedStock = Math.max(0, prod.stock - (item.quantity || 1));
                 await adminClient
                   .from('products')
-                  .update({ stock: Math.max(0, prod.stock - (item.quantity || 1)) })
+                  .update({ stock: updatedStock, stock_available: updatedStock })
                   .eq('id', item.product_id);
               }
             }

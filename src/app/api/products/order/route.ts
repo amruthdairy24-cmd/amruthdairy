@@ -109,7 +109,7 @@ export async function POST(request: Request) {
           });
         }
 
-        // Decrement stock
+        // Decrement stock & stock_available together
         for (const item of items as CartItem[]) {
           const { data: prod } = await adminSupabase
             .from('products')
@@ -117,12 +117,19 @@ export async function POST(request: Request) {
             .eq('id', item.product_id)
             .single();
           if (prod) {
+            const updatedStock = Math.max(0, prod.stock - item.quantity);
             await adminSupabase
               .from('products')
-              .update({ stock: Math.max(0, prod.stock - item.quantity) })
+              .update({ stock: updatedStock, stock_available: updatedStock })
               .eq('id', item.product_id);
           }
         }
+
+        // Fetch real order items so Admin email shows exact product names, quantities & subtotals
+        const { data: savedItems } = await adminSupabase
+          .from('product_order_items')
+          .select('product_id, product_name, unit_price, quantity, subtotal')
+          .eq('order_id', existingOrder.id);
 
         sendAdminNewProductOrderEmail({
           orderId: existingOrder.id,
@@ -135,13 +142,21 @@ export async function POST(request: Request) {
           deliveryNotes: customer_info.delivery_notes,
           deliveryDate: existingOrder.delivery_date,
           paymentId: razorpay_payment_id || undefined,
-          items: items.map(it => ({
-            product_id: it.product_id,
-            product_name: 'Product',
-            unit_price: 0,
-            quantity: it.quantity,
-            subtotal: 0
-          }))
+          items: (savedItems && savedItems.length > 0)
+            ? savedItems.map((it: any) => ({
+                product_id: it.product_id,
+                product_name: it.product_name,
+                unit_price: Number(it.unit_price),
+                quantity: it.quantity,
+                subtotal: Number(it.subtotal)
+              }))
+            : items.map(it => ({
+                product_id: it.product_id,
+                product_name: 'Product',
+                unit_price: 0,
+                quantity: it.quantity,
+                subtotal: 0
+              }))
         }).catch(err => {
           console.error('[products/order] Email notification error:', err);
         });
@@ -270,14 +285,14 @@ export async function POST(request: Request) {
       console.error('Order items insertion error:', itemsError.message);
     }
 
-    // Decrement stock
+    // Decrement stock & stock_available together so Admin and Checkout remain in sync
     for (const item of orderItems) {
       const currentProduct = products.find(p => p.id === item.product_id);
       if (currentProduct) {
         const newStock = Math.max(0, currentProduct.stock - item.quantity);
         await adminSupabase
           .from('products')
-          .update({ stock: newStock })
+          .update({ stock: newStock, stock_available: newStock })
           .eq('id', item.product_id);
       }
     }

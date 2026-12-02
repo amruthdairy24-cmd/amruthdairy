@@ -1,15 +1,15 @@
 'use client'
 
-import { useState, useEffect, Suspense } from 'react'
-import { useSearchParams, useRouter } from 'next/navigation'
+import { useState, useEffect, Suspense, useRef } from 'react'
+import { useSearchParams } from 'next/navigation'
 import Image from 'next/image'
 import Link from 'next/link'
 import { Navbar } from '@/components/layout/Navbar'
 import { Footer } from '@/components/layout/Footer'
-import { DELIVERY_TIME_PROMISE } from '@/lib/constants'
+import { useCart } from '@/contexts/CartContext'
 import {
-  ShoppingBag, Plus, Minus, CheckCircle2, ArrowRight,
-  Truck, ShieldCheck, MapPin, Phone, User, Clock, AlertCircle, Sparkles, Loader2, Image as ImageIcon
+  ShoppingBag, Plus, Minus, Trash2, CheckCircle2, ArrowRight,
+  Truck, ShieldCheck, MapPin, Phone, User, Clock, AlertCircle, Loader2, Image as ImageIcon
 } from 'lucide-react'
 import { useDeliveryAreas } from '@/hooks/useDeliveryAreas'
 
@@ -28,18 +28,33 @@ interface Product {
   category: string
   image_url: string | null
   stock: number
+  stock_available?: number
   is_active: boolean
+  is_subscription?: boolean
   tagline?: string
+}
+
+interface CheckoutLineItem {
+  product: Product
+  quantity: number
+}
+
+function getEffectiveStock(p: Product): number {
+  if (typeof p.stock === 'number') return Math.max(0, p.stock)
+  if (typeof p.stock_available === 'number') return Math.max(0, p.stock_available)
+  return 0
 }
 
 function CheckoutContent() {
   const searchParams = useSearchParams()
-  const router = useRouter()
   const productId = searchParams.get('product_id')
+  const mode = searchParams.get('mode')
+  const { cartItems, clearCart } = useCart()
 
-  const [product, setProduct] = useState<Product | null>(null)
+  const [allProducts, setAllProducts] = useState<Product[]>([])
+  const [orderItems, setOrderItems] = useState<CheckoutLineItem[]>([])
   const [loading, setLoading] = useState(true)
-  const [quantity, setQuantity] = useState(1)
+  const initializedRef = useRef(false)
 
   // Customer Details Form
   const [fullName, setFullName] = useState('')
@@ -64,6 +79,7 @@ function CheckoutContent() {
     order_id: string
     total_amount: number
     delivery_date: string
+    items: { name: string; quantity: number; unit: string; subtotal: number }[]
   } | null>(null)
 
   // Pre-fill profile if logged in
@@ -83,29 +99,73 @@ function CheckoutContent() {
       .catch(() => {})
   }, [])
 
-  // Fetch product details
+  // Fetch all active standalone products
   useEffect(() => {
-    async function loadProduct() {
+    async function loadProducts() {
       setLoading(true)
       try {
-        const res = await fetch('/api/products')
+        const res = await fetch('/api/products', { cache: 'no-store' })
         const data = await res.json()
-        if (data.success && data.products) {
-          const found = data.products.find((p: Product) => p.id === productId)
-          if (found) {
-            setProduct(found)
-          } else if (data.products.length > 0) {
-            setProduct(data.products[0])
-          }
+        if (data.success && Array.isArray(data.products)) {
+          const standalone = data.products.filter((p: Product) => p.is_active && !p.is_subscription)
+          setAllProducts(standalone)
         }
       } catch (err) {
-        console.error('Failed to fetch product for checkout', err)
+        console.error('Failed to fetch products for checkout', err)
       } finally {
         setLoading(false)
       }
     }
-    loadProduct()
-  }, [productId])
+    loadProducts()
+  }, [])
+
+  // Initialize checkout line items once products are loaded
+  useEffect(() => {
+    if (loading || allProducts.length === 0 || initializedRef.current) return
+
+    const useCartMode = mode === 'cart' || (!productId && cartItems.length > 0)
+
+    if (useCartMode && cartItems.length > 0) {
+      const hydrated: CheckoutLineItem[] = []
+      for (const ci of cartItems) {
+        const matched = allProducts.find(p => p.id === ci.id || p.name === ci.name)
+        if (matched) {
+          const maxStock = getEffectiveStock(matched)
+          if (maxStock > 0) {
+            hydrated.push({
+              product: matched,
+              quantity: Math.max(1, Math.min(maxStock, ci.quantity))
+            })
+          }
+        }
+      }
+      if (hydrated.length > 0) {
+        setOrderItems(hydrated)
+        initializedRef.current = true
+        return
+      }
+    }
+
+    if (productId) {
+      const found = allProducts.find(p => p.id === productId)
+      if (found) {
+        const maxStock = getEffectiveStock(found)
+        const existingInCart = cartItems.find(ci => ci.id === found.id)
+        const initialQty = existingInCart
+          ? Math.max(1, Math.min(maxStock || 1, existingInCart.quantity))
+          : 1
+        setOrderItems([{ product: found, quantity: initialQty }])
+        initializedRef.current = true
+        return
+      }
+    }
+
+    const firstInStock = allProducts.find(p => getEffectiveStock(p) > 0) || allProducts[0]
+    if (firstInStock) {
+      setOrderItems([{ product: firstInStock, quantity: 1 }])
+      initializedRef.current = true
+    }
+  }, [loading, allProducts, productId, mode, cartItems])
 
   // Load official Razorpay checkout script
   useEffect(() => {
@@ -120,13 +180,68 @@ function CheckoutContent() {
     }
   }, [])
 
-  const subtotal = product ? Math.round(product.price * quantity * 100) / 100 : 0
+  const updateItemQuantity = (prodId: string, nextQty: number) => {
+    if (nextQty < 1) {
+      setOrderItems(prev => (prev.length > 1 ? prev.filter(i => i.product.id !== prodId) : prev))
+      return
+    }
+    setOrderItems(prev =>
+      prev.map(item => {
+        if (item.product.id !== prodId) return item
+        const maxStock = getEffectiveStock(item.product)
+        const clamped = maxStock > 0 ? Math.min(maxStock, nextQty) : 1
+        return { ...item, quantity: clamped }
+      })
+    )
+  }
+
+  const removeItem = (prodId: string) => {
+    setOrderItems(prev => prev.filter(i => i.product.id !== prodId))
+  }
+
+  const addProductToOrder = (prod: Product) => {
+    const maxStock = getEffectiveStock(prod)
+    if (maxStock <= 0) return
+    setOrderItems(prev => {
+      const existing = prev.find(i => i.product.id === prod.id)
+      if (existing) {
+        return prev.map(i =>
+          i.product.id === prod.id
+            ? { ...i, quantity: Math.min(maxStock, i.quantity + 1) }
+            : i
+        )
+      }
+      return [...prev, { product: prod, quantity: 1 }]
+    })
+  }
+
+  const subtotal = Math.round(
+    orderItems.reduce((sum, item) => sum + Number(item.product.price) * item.quantity, 0) * 100
+  ) / 100
   const deliveryFee = 0 // Free delivery promise
   const totalAmount = subtotal + deliveryFee
+  const totalUnits = orderItems.reduce((sum, item) => sum + item.quantity, 0)
+
+  const otherAvailableProducts = allProducts.filter(
+    p => getEffectiveStock(p) > 0 && !orderItems.some(oi => oi.product.id === p.id)
+  )
+  const outOfStockItem = orderItems.find(oi => getEffectiveStock(oi.product) < oi.quantity)
 
   async function handlePayment(e: React.FormEvent) {
     e.preventDefault()
-    if (!product) return
+    if (orderItems.length === 0) {
+      setError('Please add at least one product to your order.')
+      return
+    }
+    if (outOfStockItem) {
+      const avail = getEffectiveStock(outOfStockItem.product)
+      setError(
+        avail <= 0
+          ? `${outOfStockItem.product.name} is currently out of stock. Please remove it to continue.`
+          : `Only ${avail} unit(s) of ${outOfStockItem.product.name} available.`
+      )
+      return
+    }
 
     if (!fullName.trim()) { setError('Please enter your full name'); return }
     if (!phone.trim() || phone.replace(/\D/g, '').length < 10) {
@@ -138,13 +253,27 @@ function CheckoutContent() {
     setError('')
     setSubmitting(true)
 
+    const itemsPayload = orderItems.map(item => ({
+      product_id: item.product.id,
+      quantity: item.quantity
+    }))
+
+    const itemsSnapshot = orderItems.map(item => ({
+      name: item.product.name,
+      quantity: item.quantity,
+      unit: item.product.unit,
+      subtotal: Math.round(Number(item.product.price) * item.quantity * 100) / 100
+    }))
+
+    const descriptionText = `Order: ${orderItems.map(i => `${i.quantity}x ${i.product.name}`).join(', ')}`.slice(0, 220)
+
     try {
       // Step 1: Create Real Razorpay Order
       const rzpRes = await fetch('/api/products/create-razorpay-order', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          items: [{ product_id: product.id, quantity }],
+          items: itemsPayload,
           customer_info: {
             full_name: fullName.trim(),
             phone: phone.trim(),
@@ -170,7 +299,7 @@ function CheckoutContent() {
         amount: rzpData.amount,
         currency: rzpData.currency,
         name: 'Amruth Dairy',
-        description: `Order: ${quantity}x ${product.name}`,
+        description: descriptionText,
         order_id: rzpData.order_id,
         prefill: {
           name: fullName,
@@ -190,7 +319,7 @@ function CheckoutContent() {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
-                items: [{ product_id: product.id, quantity }],
+                items: itemsPayload,
                 customer_info: {
                   full_name: fullName,
                   phone,
@@ -207,10 +336,12 @@ function CheckoutContent() {
 
             const orderData = await orderRes.json()
             if (orderData.success) {
+              clearCart()
               setOrderResult({
                 order_id: orderData.order_id,
                 total_amount: orderData.total_amount,
-                delivery_date: orderData.delivery_date
+                delivery_date: orderData.delivery_date,
+                items: itemsSnapshot
               })
               setOrderSuccess(true)
             } else {
@@ -285,9 +416,16 @@ function CheckoutContent() {
                 <span className="text-slate-500 font-medium">Order Reference</span>
                 <span className="font-mono font-bold text-slate-800">{orderResult.order_id.slice(0, 12)}...</span>
               </div>
-              <div className="flex justify-between border-b border-slate-200/60 pb-2">
-                <span className="text-slate-500 font-medium">Item</span>
-                <span className="font-bold text-slate-800">{quantity}x {product?.name}</span>
+              <div className="border-b border-slate-200/60 pb-2 space-y-1.5">
+                <span className="text-slate-500 font-medium block">Items Ordered</span>
+                {orderResult.items.map((it, idx) => (
+                  <div key={idx} className="flex justify-between items-center text-xs sm:text-sm">
+                    <span className="font-bold text-slate-800">
+                      {it.quantity}x {it.name} <span className="text-slate-400 font-medium">({it.unit})</span>
+                    </span>
+                    <span className="font-bold text-slate-700">₹{it.subtotal}</span>
+                  </div>
+                ))}
               </div>
               <div className="flex justify-between border-b border-slate-200/60 pb-2">
                 <span className="text-slate-500 font-medium">Total Paid</span>
@@ -333,7 +471,7 @@ function CheckoutContent() {
             Complete Your Order
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            Doorstep sunrise delivery across Mangaluru • Safe Razorpay Online Payment
+            Order multiple bottles or combine products in one single order • Free sunrise delivery across Mangaluru
           </p>
         </div>
 
@@ -346,8 +484,193 @@ function CheckoutContent() {
 
         <form onSubmit={handlePayment} className="grid grid-cols-1 lg:grid-cols-12 gap-8">
           
-          {/* LEFT: Customer Address & Details Form */}
-          <div className="lg:col-span-7 space-y-6">
+          {/* ORDER SUMMARY CARD — Shown FIRST on mobile so quantity (+/-) & add-more controls are immediately visible */}
+          <div className="order-1 lg:order-2 lg:col-span-5 space-y-6">
+            <div className="bg-white rounded-3xl p-6 sm:p-7 shadow-lg border border-slate-200/80 lg:sticky lg:top-28 space-y-5">
+              
+              <div className="flex items-center justify-between pb-4 border-b border-slate-100">
+                <div>
+                  <h3 className="font-extrabold text-slate-900 text-lg font-cabinet">Your Order</h3>
+                  <p className="text-[11px] text-slate-500 font-medium">
+                    Tap <span className="font-bold text-[#02429C]">+</span> to order 2+ bottles or add more items
+                  </p>
+                </div>
+                <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-bold flex items-center gap-1 shrink-0">
+                  <Truck size={12} /> Free Delivery
+                </span>
+              </div>
+
+              {/* Selected Line Items with prominent Quantity Controls */}
+              {orderItems.length === 0 ? (
+                <div className="p-6 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-200 space-y-2">
+                  <p className="text-sm font-bold text-slate-700">Your order is empty</p>
+                  <p className="text-xs text-slate-500">Pick any product below to add it to your order.</p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {orderItems.map(({ product, quantity }) => {
+                    const maxStock = getEffectiveStock(product)
+                    const lineTotal = Math.round(Number(product.price) * quantity * 100) / 100
+                    const isOutOfStock = maxStock <= 0
+
+                    return (
+                      <div
+                        key={product.id}
+                        className="bg-slate-50 p-4 rounded-2xl border border-slate-200/70 space-y-3"
+                      >
+                        <div className="flex items-center gap-3.5">
+                          <div className="w-14 h-14 relative rounded-xl overflow-hidden bg-white shrink-0 border border-slate-200">
+                            {product.image_url ? (
+                              <Image
+                                src={product.image_url}
+                                alt={product.name}
+                                fill
+                                className="object-contain p-1"
+                              />
+                            ) : (
+                              <div className="w-full h-full flex items-center justify-center bg-slate-100 text-slate-400">
+                                <ImageIcon size={20} strokeWidth={1.5} />
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-start justify-between gap-2">
+                              <h4 className="font-bold text-slate-900 text-sm truncate">{product.name}</h4>
+                              {orderItems.length > 1 && (
+                                <button
+                                  type="button"
+                                  aria-label={`Remove ${product.name}`}
+                                  onClick={() => removeItem(product.id)}
+                                  className="text-slate-400 hover:text-rose-600 p-0.5 cursor-pointer transition-colors"
+                                >
+                                  <Trash2 size={15} />
+                                </button>
+                              )}
+                            </div>
+                            <p className="text-xs text-slate-500 font-medium">₹{product.price} / {product.unit}</p>
+                            <p className={`text-[11px] font-semibold mt-0.5 ${isOutOfStock ? 'text-rose-600' : 'text-emerald-600'}`}>
+                              {isOutOfStock ? 'Out of Stock' : `In Stock (${maxStock} available)`}
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Inline Quantity Selector */}
+                        <div className="flex items-center justify-between pt-2 border-t border-slate-200/70">
+                          <div className="flex items-center gap-2 bg-white border border-slate-200 p-1 rounded-xl shadow-2xs">
+                            <button
+                              type="button"
+                              aria-label={`Decrease ${product.name} quantity`}
+                              onClick={() => updateItemQuantity(product.id, quantity - 1)}
+                              disabled={quantity <= 1 && orderItems.length === 1}
+                              className="w-8 h-8 rounded-lg bg-slate-50 hover:bg-slate-100 flex items-center justify-center text-slate-700 transition-colors font-bold cursor-pointer disabled:opacity-40"
+                            >
+                              <Minus size={14} />
+                            </button>
+                            <span className="font-extrabold text-slate-900 text-sm min-w-[2.25rem] text-center">
+                              {quantity}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={`Increase ${product.name} quantity`}
+                              disabled={isOutOfStock || quantity >= maxStock}
+                              onClick={() => updateItemQuantity(product.id, quantity + 1)}
+                              className="w-8 h-8 rounded-lg bg-[#02429C] hover:bg-[#013378] flex items-center justify-center text-white transition-colors font-bold cursor-pointer disabled:opacity-40"
+                            >
+                              <Plus size={14} />
+                            </button>
+                          </div>
+                          <div className="text-right">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block leading-none">
+                              {quantity} × ₹{product.price}
+                            </span>
+                            <span className="font-extrabold text-slate-900 text-base">₹{lineTotal}</span>
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+
+              {/* Quick Add More Products Shelf */}
+              {otherAvailableProducts.length > 0 && (
+                <div className="pt-2 border-t border-slate-100 space-y-2.5">
+                  <p className="text-[11px] font-extrabold text-slate-500 uppercase tracking-wider">
+                    Add More Items to This Order
+                  </p>
+                  <div className="space-y-2">
+                    {otherAvailableProducts.map(otherProd => (
+                      <div
+                        key={otherProd.id}
+                        className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl bg-blue-50/40 border border-blue-100/80"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-800 truncate">{otherProd.name}</p>
+                          <p className="text-[11px] text-slate-500 font-medium">
+                            ₹{otherProd.price} / {otherProd.unit}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => addProductToOrder(otherProd)}
+                          className="px-3 py-1.5 rounded-lg bg-white hover:bg-[#02429C] text-[#02429C] hover:text-white border border-[#02429C]/25 text-xs font-extrabold transition-colors flex items-center gap-1 shrink-0 cursor-pointer shadow-2xs"
+                        >
+                          <Plus size={12} />
+                          <span>Add</span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Price Breakdown */}
+              <div className="space-y-2.5 pt-4 border-t border-slate-100 text-sm">
+                <div className="flex justify-between text-slate-600">
+                  <span>Items Subtotal ({totalUnits} {totalUnits === 1 ? 'unit' : 'units'})</span>
+                  <span className="font-bold text-slate-900">₹{subtotal}</span>
+                </div>
+                <div className="flex justify-between text-slate-600">
+                  <span>Delivery Charge ({area || 'Mangaluru'})</span>
+                  <span className="font-bold text-emerald-600">FREE</span>
+                </div>
+                <div className="flex justify-between text-slate-900 font-extrabold text-base pt-3 border-t border-slate-200">
+                  <span>Total Payable</span>
+                  <span className="text-[#02429C] text-xl">₹{totalAmount}</span>
+                </div>
+              </div>
+
+              {/* Desktop Checkout Button */}
+              <button
+                type="submit"
+                disabled={submitting || orderItems.length === 0 || Boolean(outOfStockItem)}
+                className="hidden lg:flex w-full py-4 px-6 rounded-2xl bg-[#02429C] hover:bg-[#013378] text-white font-extrabold text-base transition-all duration-200 shadow-xl shadow-blue-900/20 items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+              >
+                {submitting ? (
+                  <>
+                    <Loader2 size={20} className="animate-spin" />
+                    <span>Opening Payment Gateway...</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Pay ₹{totalAmount} with Razorpay</span>
+                    <ArrowRight size={18} />
+                  </>
+                )}
+              </button>
+
+              <div className="hidden lg:flex pt-1 items-center justify-center gap-4 text-slate-400 text-xs font-semibold">
+                <span className="flex items-center gap-1"><ShieldCheck size={14} className="text-emerald-600" /> 100% Safe Payment</span>
+                <span>•</span>
+                <span className="flex items-center gap-1"><Clock size={14} className="text-[#02429C]" /> 5 AM Sunrise Promise</span>
+              </div>
+
+            </div>
+          </div>
+
+          {/* LEFT (Below Order Summary on mobile): Customer Address & Details Form */}
+          <div className="order-2 lg:order-1 lg:col-span-7 space-y-6">
             
             {/* Step 1: Contact Details */}
             <div className="bg-white rounded-3xl p-6 sm:p-7 shadow-sm border border-slate-200/80 space-y-4">
@@ -423,12 +746,12 @@ function CheckoutContent() {
                     className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-[#02429C] focus:border-transparent text-sm text-slate-900 font-bold bg-white"
                   >
                     {areasLoading ? (
-                    <option value="" disabled>Loading areas...</option>
-                  ) : (
-                    DELIVERY_AREAS.map(a => (
-                      <option key={a} value={a}>{a}</option>
-                    ))
-                  )}
+                      <option value="" disabled>Loading areas...</option>
+                    ) : (
+                      DELIVERY_AREAS.map(a => (
+                        <option key={a} value={a}>{a}</option>
+                      ))
+                    )}
                   </select>
                 </div>
                 <p className="text-[11px] text-emerald-600 font-medium mt-1 flex items-center gap-1">
@@ -479,88 +802,12 @@ function CheckoutContent() {
               </div>
             </div>
 
-          </div>
-
-          {/* RIGHT: Order Summary Card */}
-          <div className="lg:col-span-5 space-y-6">
-            <div className="bg-white rounded-3xl p-6 sm:p-7 shadow-lg border border-slate-200/80 sticky top-28 space-y-6">
-              
-              <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-                <h3 className="font-extrabold text-slate-900 text-lg font-cabinet">Order Summary</h3>
-                <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-bold flex items-center gap-1">
-                  <Truck size={12} /> Sunrise Delivery
-                </span>
-              </div>
-
-              {/* Selected Product Card */}
-              {product && (
-                <div className="flex items-center gap-4 bg-slate-50 p-4 rounded-2xl border border-slate-100">
-                  <div className="w-16 h-16 relative rounded-xl overflow-hidden bg-white shrink-0 border border-slate-200">
-                    {product.image_url ? (
-                      <Image
-                        src={product.image_url}
-                        alt={product.name}
-                        fill
-                        className="object-contain p-1"
-                      />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center bg-slate-100 text-slate-400">
-                        <ImageIcon size={20} strokeWidth={1.5} />
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex-1 min-w-0">
-                    <h4 className="font-bold text-slate-900 text-sm truncate">{product.name}</h4>
-                    <p className="text-xs text-slate-500 font-medium">₹{product.price} / {product.unit}</p>
-                    <p className="text-[11px] text-emerald-600 font-semibold mt-0.5">In Stock ({product.stock} left)</p>
-                  </div>
-                </div>
-              )}
-
-              {/* Quantity Selector */}
-              <div className="flex items-center justify-between pt-1">
-                <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">Select Quantity</span>
-                <div className="flex items-center gap-3 bg-slate-100 p-1.5 rounded-xl">
-                  <button
-                    type="button"
-                    onClick={() => setQuantity(q => Math.max(1, q - 1))}
-                    className="w-8 h-8 rounded-lg bg-white shadow-sm flex items-center justify-center text-slate-700 hover:bg-slate-50 transition-colors font-bold"
-                  >
-                    <Minus size={14} />
-                  </button>
-                  <span className="font-extrabold text-slate-900 text-sm w-6 text-center">{quantity}</span>
-                  <button
-                    type="button"
-                    onClick={() => setQuantity(q => Math.min(product?.stock || 10, q + 1))}
-                    className="w-8 h-8 rounded-lg bg-white shadow-sm flex items-center justify-center text-slate-700 hover:bg-slate-50 transition-colors font-bold"
-                  >
-                    <Plus size={14} />
-                  </button>
-                </div>
-              </div>
-
-              {/* Price Breakdown */}
-              <div className="space-y-2.5 pt-4 border-t border-slate-100 text-sm">
-                <div className="flex justify-between text-slate-600">
-                  <span>Item Subtotal ({quantity}x)</span>
-                  <span className="font-bold text-slate-900">₹{subtotal}</span>
-                </div>
-                <div className="flex justify-between text-slate-600">
-                  <span>Delivery Charge ({area})</span>
-                  <span className="font-bold text-emerald-600">FREE</span>
-                </div>
-                <div className="flex justify-between text-slate-900 font-extrabold text-base pt-3 border-t border-slate-200">
-                  <span>Total Payable</span>
-                  <span className="text-[#02429C] text-xl">₹{totalAmount}</span>
-                </div>
-              </div>
-
-              {/* Checkout Button */}
+            {/* Mobile Checkout Button */}
+            <div className="lg:hidden space-y-3">
               <button
                 type="submit"
-                disabled={submitting || !product}
-                className="w-full py-4 px-6 rounded-2xl bg-[#02429C] hover:bg-[#013378] text-white font-extrabold text-base transition-all duration-200 shadow-xl shadow-blue-900/20 flex items-center justify-center gap-2 disabled:opacity-50"
+                disabled={submitting || orderItems.length === 0 || Boolean(outOfStockItem)}
+                className="w-full py-4 px-6 rounded-2xl bg-[#02429C] hover:bg-[#013378] text-white font-extrabold text-base transition-all duration-200 shadow-xl shadow-blue-900/20 flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
               >
                 {submitting ? (
                   <>
@@ -569,19 +816,19 @@ function CheckoutContent() {
                   </>
                 ) : (
                   <>
-                    <span>Pay ₹{totalAmount} with Razorpay</span>
+                    <span>Pay ₹{totalAmount} ({totalUnits} {totalUnits === 1 ? 'item' : 'items'}) with Razorpay</span>
                     <ArrowRight size={18} />
                   </>
                 )}
               </button>
 
-              <div className="pt-2 flex items-center justify-center gap-4 text-slate-400 text-xs font-semibold">
+              <div className="flex items-center justify-center gap-4 text-slate-400 text-xs font-semibold">
                 <span className="flex items-center gap-1"><ShieldCheck size={14} className="text-emerald-600" /> 100% Safe Payment</span>
                 <span>•</span>
                 <span className="flex items-center gap-1"><Clock size={14} className="text-[#02429C]" /> 5 AM Sunrise Promise</span>
               </div>
-
             </div>
+
           </div>
 
         </form>

@@ -153,20 +153,19 @@ export function Navbar() {
 
           {/* Desktop Actions */}
           <div className="hidden md:flex items-center gap-4">
-            {/* Cart Icon (Guests Only) */}
-            {!user && (
-              <button
-                onClick={openCart}
-                className="relative p-2 text-brand-primary dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full transition-colors"
-              >
-                <ShoppingCart size={20} />
-                {cartItemCount > 0 && (
-                  <span className="absolute top-0 right-0 inline-flex items-center justify-center w-4 h-4 text-[10px] font-bold text-white bg-red-500 rounded-full">
-                    {cartItemCount}
-                  </span>
-                )}
-              </button>
-            )}
+            {/* Cart Icon */}
+            <button
+              onClick={openCart}
+              aria-label="Open cart"
+              className="relative p-2 text-brand-primary dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full transition-colors cursor-pointer"
+            >
+              <ShoppingCart size={20} />
+              {cartItemCount > 0 && (
+                <span className="absolute top-0 right-0 inline-flex items-center justify-center w-4 h-4 text-[10px] font-bold text-white bg-red-500 rounded-full">
+                  {cartItemCount}
+                </span>
+              )}
+            </button>
 
             {user ? (
               <div className="flex items-center gap-4 relative">
@@ -335,19 +334,18 @@ export function Navbar() {
 
           {/* Mobile Actions */}
           <div className="md:hidden flex items-center gap-2">
-            {!user && (
-              <button
-                onClick={openCart}
-                className="relative p-1.5 focus:outline-none text-brand-primary dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full transition-colors"
-              >
-                <ShoppingCart size={22} />
-                {cartItemCount > 0 && (
-                  <span className="absolute top-0 right-0 inline-flex items-center justify-center w-4 h-4 text-[10px] font-bold text-white bg-red-500 rounded-full">
-                    {cartItemCount}
-                  </span>
-                )}
-              </button>
-            )}
+            <button
+              onClick={openCart}
+              aria-label="Open cart"
+              className="relative p-1.5 focus:outline-none text-brand-primary dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full transition-colors cursor-pointer"
+            >
+              <ShoppingCart size={22} />
+              {cartItemCount > 0 && (
+                <span className="absolute top-0 right-0 inline-flex items-center justify-center w-4 h-4 text-[10px] font-bold text-white bg-red-500 rounded-full">
+                  {cartItemCount}
+                </span>
+              )}
+            </button>
             <button
               onClick={() => setMenuOpen(!menuOpen)}
               className="p-1.5 focus:outline-none text-brand-primary dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full transition-colors"
@@ -537,9 +535,13 @@ export function Navbar() {
                 ) : (
                   <div className="flex flex-col gap-6">
                     {cartItems.map(item => (
-                      <div key={item.name} className="flex gap-4 border-b border-slate-100 pb-6 last:border-0 last:pb-0">
-                        <div className="relative w-20 h-20 rounded-xl bg-[#F8FAFC] overflow-hidden flex-shrink-0">
-                          <Image src={item.image} alt={item.name} fill className="object-cover" />
+                      <div key={item.id || item.name} className="flex gap-4 border-b border-slate-100 pb-6 last:border-0 last:pb-0">
+                        <div className="relative w-20 h-20 rounded-xl bg-[#F8FAFC] overflow-hidden flex-shrink-0 flex items-center justify-center border border-slate-100">
+                          {item.image ? (
+                            <Image src={item.image} alt={item.name} fill className="object-cover" />
+                          ) : (
+                            <ShoppingCart size={22} className="text-slate-300" />
+                          )}
                         </div>
                         <div className="flex flex-col justify-between flex-1">
                           <div className="flex justify-between items-start">
@@ -548,8 +550,8 @@ export function Navbar() {
                               <p className="text-xs text-slate-500">{item.price} / {item.unit}</p>
                             </div>
                             <button
-                              onClick={() => removeFromCart(item.name)}
-                              className="text-red-400 hover:text-red-600 p-1"
+                              onClick={() => removeFromCart(item.id || item.name)}
+                              className="text-red-400 hover:text-red-600 p-1 cursor-pointer"
                             >
                               <Trash2 size={16} />
                             </button>
@@ -557,21 +559,22 @@ export function Navbar() {
                           <div className="flex items-center justify-between mt-2">
                             <div className="flex items-center border border-slate-200 rounded-full">
                               <button
-                                onClick={() => updateQuantity(item.name, item.quantity - 1)}
-                                className="p-1.5 hover:bg-slate-50 rounded-l-full text-slate-600"
+                                onClick={() => updateQuantity(item.id || item.name, item.quantity - 1)}
+                                className="p-1.5 hover:bg-slate-50 rounded-l-full text-slate-600 cursor-pointer"
                               >
                                 <Minus size={14} />
                               </button>
                               <span className="w-8 text-center text-sm font-semibold">{item.quantity}</span>
                               <button
-                                onClick={() => updateQuantity(item.name, item.quantity + 1)}
-                                className="p-1.5 hover:bg-slate-50 rounded-r-full text-slate-600"
+                                onClick={() => updateQuantity(item.id || item.name, item.quantity + 1)}
+                                disabled={item.stock !== undefined && item.stock > 0 && item.quantity >= item.stock}
+                                className="p-1.5 hover:bg-slate-50 rounded-r-full text-slate-600 cursor-pointer disabled:opacity-40"
                               >
                                 <Plus size={14} />
                               </button>
                             </div>
                             <span className="font-extrabold text-slate-900">
-                              ₹{(parseFloat(item.price.replace(/[^\d.]/g, '')) * item.quantity).toFixed(2)}
+                              ₹{((item.unitPrice || parseFloat(String(item.price || '0').replace(/[^\d.]/g, '')) || 0) * item.quantity).toFixed(2)}
                             </span>
                           </div>
                         </div>
@@ -584,12 +587,16 @@ export function Navbar() {
               {cartItems.length > 0 && (
                 <div className="p-6 border-t border-slate-100 bg-slate-50">
                   <div className="flex items-center justify-between mb-4">
-                    <span className="text-slate-500 font-medium">Subtotal</span>
+                    <span className="text-slate-500 font-medium">Subtotal ({cartItemCount} {cartItemCount === 1 ? 'item' : 'items'})</span>
                     <span className="text-xl font-extrabold text-slate-900">₹{cartTotal.toFixed(2)}</span>
                   </div>
-                  <button className="w-full py-3.5 bg-[#1230AE] text-white rounded-xl font-bold shadow-[0_4px_12px_rgba(18,48,174,0.25)] hover:bg-[#0f2a96] hover:-translate-y-0.5 transition-all active:scale-[0.98]">
-                    Proceed to Checkout
-                  </button>
+                  <Link
+                    href="/checkout?mode=cart"
+                    onClick={closeCart}
+                    className="w-full py-3.5 bg-[#1230AE] text-white rounded-xl font-bold shadow-[0_4px_12px_rgba(18,48,174,0.25)] hover:bg-[#0f2a96] hover:-translate-y-0.5 transition-all active:scale-[0.98] flex items-center justify-center no-underline"
+                  >
+                    Proceed to Checkout →
+                  </Link>
                 </div>
               )}
             </motion.div>

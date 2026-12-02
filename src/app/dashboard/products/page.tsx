@@ -3,12 +3,15 @@
 import { useState, useEffect, useMemo } from 'react'
 import {
   ShoppingBag, Search, Sparkles, Milk, Flame, Award, Leaf, Calendar,
-  Sprout, Activity, Wind, Heart, ShieldCheck, Check, Loader2, ArrowRight, Image as ImageIcon
+  Sprout, Activity, Wind, Heart, ShieldCheck, Check, Loader2, ArrowRight, Image as ImageIcon,
+  Plus, Minus, ShoppingCart
 } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 import Link from 'next/link'
 import Image from 'next/image'
 import { cn } from '@/lib/utils'
+import { useCart } from '@/contexts/CartContext'
+import toast from 'react-hot-toast'
 
 // ─── Interfaces ─────────────────────────────────────────────────────────────
 
@@ -102,6 +105,7 @@ export default function ProductsPage() {
   const [loading, setLoading] = useState(true)
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedCategory, setSelectedCategory] = useState('all')
+  const { cartItems, addToCart, updateQuantity, cartCount, cartTotal } = useCart()
 
   useEffect(() => {
     async function fetchData() {
@@ -405,12 +409,17 @@ export default function ProductsPage() {
                           <p className="text-[8px] font-extrabold text-slate-400 dark:text-slate-500 uppercase tracking-widest leading-none mb-0.5">
                             Status
                           </p>
-                          <span className={cn(
-                            "text-[10px] font-bold",
-                            product.stock_available > 0 ? "text-emerald-600 dark:text-emerald-450" : "text-rose-500"
-                          )}>
-                            {product.stock_available > 0 ? 'In Stock' : 'Out of Stock'}
-                          </span>
+                          {(() => {
+                            const effectiveStock = typeof product.stock === 'number' ? product.stock : (product.stock_available ?? 0)
+                            return (
+                              <span className={cn(
+                                "text-[10px] font-bold",
+                                effectiveStock > 0 ? "text-emerald-600 dark:text-emerald-450" : "text-rose-500"
+                              )}>
+                                {effectiveStock > 0 ? 'In Stock' : 'Out of Stock'}
+                              </span>
+                            )
+                          })()}
                         </div>
                       </div>
 
@@ -420,14 +429,81 @@ export default function ProductsPage() {
                             Order Extra
                           </button>
                         </Link>
-                      ) : (
-                        <Link href={`/checkout?product_id=${product.id}`} className="block w-full">
-                          <button className="w-full h-9 rounded-xl text-[10.5px] font-extrabold transition-all bg-gradient-to-r from-[#02429C] to-[#013378] hover:from-[#013378] hover:to-[#00255c] text-white border-none cursor-pointer flex items-center justify-center gap-1.5 group/btn shadow-sm">
-                            <span>Buy Now</span>
-                            <ArrowRight size={12} className="group-hover/btn:translate-x-0.5 transition-transform" />
-                          </button>
-                        </Link>
-                      )}
+                      ) : (() => {
+                        const effectiveStock = typeof product.stock === 'number' ? product.stock : (product.stock_available ?? 0)
+                        const inCart = cartItems.find(ci => ci.id === product.id)
+
+                        if (effectiveStock <= 0) {
+                          return (
+                            <button
+                              type="button"
+                              disabled
+                              className="w-full h-9 rounded-xl text-[10.5px] font-extrabold bg-slate-100 dark:bg-slate-800 text-slate-400 cursor-not-allowed"
+                            >
+                              Out of Stock
+                            </button>
+                          )
+                        }
+
+                        return (
+                          <div className="flex items-center gap-2">
+                            {inCart ? (
+                              <div className="flex items-center justify-between h-9 px-1 rounded-xl border-2 border-[#014DA4] bg-blue-50/70 dark:bg-blue-950/30 flex-1">
+                                <button
+                                  type="button"
+                                  aria-label="Decrease quantity"
+                                  onClick={() => updateQuantity(product.id, inCart.quantity - 1)}
+                                  className="w-7 h-7 rounded-lg bg-white dark:bg-slate-900 text-[#014DA4] flex items-center justify-center shadow-2xs cursor-pointer"
+                                >
+                                  <Minus size={12} />
+                                </button>
+                                <span className="text-[11px] font-black text-[#014DA4] dark:text-blue-300">
+                                  {inCart.quantity}
+                                </span>
+                                <button
+                                  type="button"
+                                  aria-label="Increase quantity"
+                                  disabled={inCart.quantity >= effectiveStock}
+                                  onClick={() => updateQuantity(product.id, inCart.quantity + 1)}
+                                  className="w-7 h-7 rounded-lg bg-white dark:bg-slate-900 text-[#014DA4] flex items-center justify-center shadow-2xs cursor-pointer disabled:opacity-40"
+                                >
+                                  <Plus size={12} />
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  addToCart({
+                                    id: product.id,
+                                    name: product.name,
+                                    price: displayPrice,
+                                    unitPrice: Number(product.price),
+                                    unit: displayUnit,
+                                    image: product.image_url,
+                                    stock: effectiveStock
+                                  })
+                                  toast.success(`Added ${product.name} to cart`)
+                                }}
+                                className="h-9 px-3 rounded-xl text-[10.5px] font-extrabold border border-[#014DA4]/25 bg-blue-50/70 hover:bg-blue-100 text-[#014DA4] dark:text-blue-300 dark:bg-blue-950/30 flex items-center justify-center gap-1 cursor-pointer flex-1 transition-all"
+                              >
+                                <ShoppingCart size={12} />
+                                <span>Add</span>
+                              </button>
+                            )}
+
+                            <Link
+                              href={inCart ? '/checkout?mode=cart' : `/checkout?product_id=${product.id}`}
+                              className="block flex-1"
+                            >
+                              <button className="w-full h-9 rounded-xl text-[10.5px] font-extrabold transition-all bg-gradient-to-r from-[#02429C] to-[#013378] hover:from-[#013378] hover:to-[#00255c] text-white border-none cursor-pointer flex items-center justify-center gap-1 group/btn shadow-sm">
+                                <span>{inCart ? 'Checkout' : 'Buy Now'}</span>
+                                <ArrowRight size={11} className="group-hover/btn:translate-x-0.5 transition-transform" />
+                              </button>
+                            </Link>
+                          </div>
+                        )
+                      })()}
                     </div>
                   </div>
                 </motion.div>
@@ -435,6 +511,34 @@ export default function ProductsPage() {
             })}
           </AnimatePresence>
         </motion.div>
+      )}
+
+      {/* Floating Cart Checkout Bar for Logged-In Dashboard Shoppers */}
+      {cartCount > 0 && (
+        <div className="sticky bottom-20 md:bottom-6 z-30">
+          <div className="max-w-xl mx-auto bg-[#014DA4] text-white rounded-2xl px-5 py-3.5 shadow-2xl shadow-blue-900/30 border border-white/15 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+                <ShoppingCart size={18} />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-extrabold leading-tight">
+                  {cartCount} {cartCount === 1 ? 'item' : 'items'} in your cart
+                </p>
+                <p className="text-[11px] font-semibold text-blue-100 truncate">
+                  Total: ₹{cartTotal.toFixed(2)} • Free sunrise delivery
+                </p>
+              </div>
+            </div>
+            <Link
+              href="/checkout?mode=cart"
+              className="px-4 py-2.5 rounded-xl bg-white text-[#014DA4] font-black text-xs hover:bg-blue-50 transition-colors flex items-center gap-1.5 shrink-0 no-underline"
+            >
+              <span>Checkout</span>
+              <ArrowRight size={14} />
+            </Link>
+          </div>
+        </div>
       )}
     </motion.div>
   )
