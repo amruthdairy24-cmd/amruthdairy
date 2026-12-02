@@ -267,7 +267,9 @@ export async function POST(request: Request) {
         }));
         await adminSupabase.from('subscription_excluded_dates').insert(excludedDatesRecords);
 
-        // Pre-scheduled skips: credit_amount is 0 because the monthly amount was already discounted upfront
+        // Pre-scheduled skips: credit_amount is 0 because the monthly amount was already discounted upfront.
+        // Do NOT pre-insert daily_delivery_sheet rows before payment; ensureDailyDeliverySheetPopulated
+        // automatically generates daily_delivery_sheet rows with skip_id once payment is confirmed.
         const skipRecords = excluded_dates.map((dStr: string) => ({
           subscription_id: subscription.id,
           customer_id: user.id,
@@ -278,20 +280,6 @@ export async function POST(request: Request) {
           credit_month: `${dStr.slice(0, 7)}-01`
         }));
         await adminSupabase.from('skip_requests').upsert(skipRecords, { onConflict: 'subscription_id,skip_date' });
-
-        // Upsert into daily_delivery_sheet so delivery operations recognize skipped days
-        const deliveryRows = excluded_dates.map((dStr: string) => ({
-          delivery_date: dStr,
-          customer_id: user.id,
-          subscription_id: subscription.id,
-          regular_litres: Number(quantity) || 1,
-          extra_litres: 0,
-          total_litres: 0,
-          is_skip: true,
-          is_extra: false,
-          delivery_status: 'skipped'
-        }));
-        await adminSupabase.from('daily_delivery_sheet').upsert(deliveryRows, { onConflict: 'delivery_date,subscription_id' });
       } catch (exErr) {
         console.error('[subscription/new] Error syncing excluded dates to skip_requests:', exErr);
       }

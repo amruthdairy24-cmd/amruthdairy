@@ -95,20 +95,47 @@ function RenewContent() {
         
         const pastExcluded: string[] = dashboardData.excluded_dates || [];
         const initialDates: string[] = [];
-        
+
         if (pastExcluded.length > 0) {
-          const excludedDaysOfWeek = new Set(
-            pastExcluded.map(dStr => new Date(dStr).getDay())
-          );
-          
-          const start = new Date(targetMonth || new Date());
-          const end = new Date(start.getFullYear(), start.getMonth() + 1, 0);
-          let current = new Date(start);
-          while (current <= end) {
-            if (excludedDaysOfWeek.has(current.getDay())) {
-              initialDates.push(getLocalYYYYMMDD(current));
+          const targetYear = targetDate.getFullYear();
+          const targetMon = targetDate.getMonth();
+          const targetPrefix = `${targetYear}-${String(targetMon + 1).padStart(2, '0')}-`;
+          const daysInTargetMonth = new Date(targetYear, targetMon + 1, 0).getDate();
+
+          // If customer already selected excluded dates specifically for this target month, use them
+          // (guard against accidentally pre-excluding the entire month)
+          const existingInTarget = pastExcluded.filter(dStr => dStr.startsWith(targetPrefix));
+          if (existingInTarget.length > 0 && existingInTarget.length < daysInTargetMonth) {
+            initialDates.push(...existingInTarget);
+          } else {
+            // Only carry over genuine recurring weekday patterns (e.g. every Sunday or Sat+Sun):
+            // a weekday must appear >= 3 times in previous excluded dates, and at most 3 weekdays
+            // can be auto-pre-filled (prevents a 1-week vacation from excluding all 31 days).
+            const weekdayCounts = new Map<number, number>();
+            pastExcluded.forEach(dStr => {
+              const [py, pm, pd] = dStr.split('-').map(Number);
+              if (py && pm && pd) {
+                const dow = new Date(py, pm - 1, pd).getDay();
+                weekdayCounts.set(dow, (weekdayCounts.get(dow) || 0) + 1);
+              }
+            });
+
+            const recurringWeekdays = new Set<number>();
+            weekdayCounts.forEach((count, dow) => {
+              if (count >= 3) recurringWeekdays.add(dow);
+            });
+
+            if (recurringWeekdays.size > 0 && recurringWeekdays.size <= 3) {
+              const start = new Date(targetYear, targetMon, 1);
+              const end = new Date(targetYear, targetMon + 1, 0);
+              const current = new Date(start);
+              while (current <= end) {
+                if (recurringWeekdays.has(current.getDay())) {
+                  initialDates.push(getLocalYYYYMMDD(current));
+                }
+                current.setDate(current.getDate() + 1);
+              }
             }
-            current.setDate(current.getDate() + 1);
           }
         }
         
@@ -128,7 +155,7 @@ function RenewContent() {
     } else if (!contextLoading) {
       setLoading(false)
     }
-  }, [dashboardData, contextLoading, router, targetMonth])
+  }, [dashboardData, contextLoading, router, targetDate])
 
   const isMigrationMode = dashboardData?.migration_mode || false;
 

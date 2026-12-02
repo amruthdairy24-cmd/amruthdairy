@@ -300,7 +300,7 @@ async function ensureDailyDeliverySheetPopulated(adminClient: any, targetDate: s
     // 1. Fetch existing delivery sheet records for targetDate
     const { data: existingRows } = await adminClient
       .from('daily_delivery_sheet')
-      .select('subscription_id')
+      .select('id, subscription_id, extra_litres, is_skip, is_vacation, delivery_status, skip_id')
       .eq('delivery_date', targetDate);
 
     const existingSubIds = new Set((existingRows || []).map((r: any) => r.subscription_id));
@@ -334,27 +334,21 @@ async function ensureDailyDeliverySheetPopulated(adminClient: any, targetDate: s
 
     // Merge eligible subscribers
     const allEligibleSubs: any[] = [];
-    const seenSubIds = new Set<string>();
+    const eligibleSubMap = new Map<string, any>();
 
     (paidBms || []).forEach((b: any) => {
-      if (b.subscriptions && !seenSubIds.has(b.subscriptions.id)) {
-        seenSubIds.add(b.subscriptions.id);
+      if (b.subscriptions && !eligibleSubMap.has(b.subscriptions.id)) {
+        eligibleSubMap.set(b.subscriptions.id, b.subscriptions);
         allEligibleSubs.push(b.subscriptions);
       }
     });
 
     activeTrials.forEach((t: any) => {
-      if (!seenSubIds.has(t.id)) {
-        seenSubIds.add(t.id);
+      if (!eligibleSubMap.has(t.id)) {
+        eligibleSubMap.set(t.id, t);
         allEligibleSubs.push(t);
       }
     });
-
-    // Identify subscribers missing from daily_delivery_sheet
-    const missingSubs = allEligibleSubs.filter(s => !existingSubIds.has(s.id));
-    if (missingSubs.length === 0) {
-      return;
-    }
 
     // 4. Batch fetch skips, vacations, and extra milk orders for targetDate
     const [skipsRes, vacationsRes, extrasRes] = await Promise.all([
@@ -366,6 +360,46 @@ async function ensureDailyDeliverySheetPopulated(adminClient: any, targetDate: s
     const skipMap = new Map<string, string>((skipsRes.data || []).map((s: any) => [s.subscription_id, s.id]));
     const vacationMap = new Map<string, string>((vacationsRes.data || []).map((v: any) => [v.subscription_id, v.id]));
     const extraMap = new Map<string, any>((extrasRes.data || []).map((e: any) => [e.subscription_id, e]));
+
+    // 4b. Self-heal stale ghost skips on existing rows (e.g., if customer renewed for full month after earlier draft)
+    for (const row of (existingRows || [])) {
+      const sub = eligibleSubMap.get(row.subscription_id);
+      const hasConfirmedSkip = skipMap.has(row.subscription_id);
+      const hasConfirmedVacation = vacationMap.has(row.subscription_id);
+
+      if (row.is_skip && !row.is_vacation && row.delivery_status === 'skipped' && !hasConfirmedSkip && !hasConfirmedVacation && sub) {
+        const qty = Number(sub.quantity_litres || 0);
+        const extraL = Number(row.extra_litres || 0);
+        await adminClient
+          .from('daily_delivery_sheet')
+          .update({
+            is_skip: false,
+            skip_id: null,
+            delivery_status: 'pending',
+            regular_litres: qty,
+            total_litres: qty + extraL
+          })
+          .eq('id', row.id);
+      } else if (!row.is_skip && row.delivery_status === 'pending' && hasConfirmedSkip) {
+        const extraL = Number(row.extra_litres || 0);
+        await adminClient
+          .from('daily_delivery_sheet')
+          .update({
+            is_skip: true,
+            skip_id: skipMap.get(row.subscription_id) || null,
+            delivery_status: 'skipped',
+            regular_litres: 0,
+            total_litres: extraL
+          })
+          .eq('id', row.id);
+      }
+    }
+
+    // Identify subscribers missing from daily_delivery_sheet
+    const missingSubs = allEligibleSubs.filter(s => !existingSubIds.has(s.id));
+    if (missingSubs.length === 0) {
+      return;
+    }
 
     // 5. Construct insert records
     const rowsToInsert = missingSubs.map(s => {

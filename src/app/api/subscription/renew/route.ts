@@ -226,24 +226,88 @@ export async function POST(request: Request) {
         });
     }
 
-    // 7. Save excluded dates
+    // 7. Save excluded dates (scoped strictly to target_month so other months & paid skips are untouched)
+    const targetMonthPrefix = target_month.slice(0, 7); // e.g. "2026-12"
+    const targetMonthStartStr = `${targetMonthPrefix}-01`;
+    const targetMonthEndStr = `${targetMonthPrefix}-${String(endOfMonth.getDate()).padStart(2, '0')}`;
+    const effectiveQty = Number(quantity) || Number(existingSub.quantity_litres) || 1;
+    const validExcludedDates: string[] = Array.isArray(excluded_dates)
+      ? excluded_dates.filter((dStr: string) => typeof dStr === 'string' && dStr >= targetMonthStartStr && dStr <= targetMonthEndStr)
+      : [];
+    const newExcludedSet = new Set<string>(validExcludedDates);
+
+    // 7a. Clean up stale pre-scheduled skipped rows in daily_delivery_sheet FIRST (before deleting skip_requests FK)
+    const [{ data: existingSheetRows }, { data: paidSkips }] = await Promise.all([
+      adminSupabase
+        .from('daily_delivery_sheet')
+        .select('id, delivery_date, extra_litres, is_skip, is_vacation, is_extra, delivery_status')
+        .eq('subscription_id', existingSub.id)
+        .gte('delivery_date', targetMonthStartStr)
+        .lte('delivery_date', targetMonthEndStr),
+      adminSupabase
+        .from('skip_requests')
+        .select('skip_date')
+        .eq('subscription_id', existingSub.id)
+        .gt('credit_amount', 0)
+        .eq('status', 'confirmed')
+        .gte('skip_date', targetMonthStartStr)
+        .lte('skip_date', targetMonthEndStr)
+    ]);
+
+    const paidSkipDateSet = new Set<string>((paidSkips || []).map((s: any) => s.skip_date));
+    const existingSheetByDate = new Map<string, any>((existingSheetRows || []).map((r: any) => [r.delivery_date, r]));
+
+    const staleSheetIdsToDelete: string[] = [];
+    for (const row of (existingSheetRows || [])) {
+      if (row.is_skip && !row.is_vacation && row.delivery_status === 'skipped' && !paidSkipDateSet.has(row.delivery_date)) {
+        if (row.is_extra) {
+          const extraL = Number(row.extra_litres || 0);
+          await adminSupabase
+            .from('daily_delivery_sheet')
+            .update({
+              is_skip: false,
+              skip_id: null,
+              delivery_status: 'pending',
+              regular_litres: effectiveQty,
+              total_litres: effectiveQty + extraL
+            })
+            .eq('id', row.id);
+        } else if (!newExcludedSet.has(row.delivery_date)) {
+          staleSheetIdsToDelete.push(row.id);
+        } else {
+          // Clear skip_id FK temporarily before replacing pre-scheduled skip_requests
+          await adminSupabase
+            .from('daily_delivery_sheet')
+            .update({ skip_id: null })
+            .eq('id', row.id);
+        }
+      }
+    }
+    if (staleSheetIdsToDelete.length > 0) {
+      await adminSupabase
+        .from('daily_delivery_sheet')
+        .delete()
+        .in('id', staleSheetIdsToDelete);
+    }
+
+    // 7b. Replace excluded dates & pre-scheduled (credit_amount = 0) skips for this target month only
     await adminSupabase
       .from('subscription_excluded_dates')
       .delete()
-      .eq('subscription_id', existingSub.id);
+      .eq('subscription_id', existingSub.id)
+      .gte('excluded_date', targetMonthStartStr)
+      .lte('excluded_date', targetMonthEndStr);
 
-    const targetMonthPrefix = target_month.slice(0, 7); // e.g. "2026-12"
-    // Clean up previous pre-scheduled (credit_amount = 0) skips for this target month
     await adminSupabase
       .from('skip_requests')
       .delete()
       .eq('subscription_id', existingSub.id)
       .eq('credit_amount', 0)
-      .gte('skip_date', `${targetMonthPrefix}-01`)
-      .lte('skip_date', `${targetMonthPrefix}-31`);
+      .gte('skip_date', targetMonthStartStr)
+      .lte('skip_date', targetMonthEndStr);
 
-    if (excluded_dates && excluded_dates.length > 0) {
-      const excludedDatesRecords = excluded_dates.map((dStr: string) => ({
+    if (validExcludedDates.length > 0) {
+      const excludedDatesRecords = validExcludedDates.map((dStr: string) => ({
         subscription_id: existingSub.id,
         customer_id: user.id,
         excluded_date: dStr
@@ -252,9 +316,9 @@ export async function POST(request: Request) {
         .from('subscription_excluded_dates')
         .insert(excludedDatesRecords);
 
-      // Sync to skip_requests so customer sees them in Skip List on website and delivery sheet
+      // Sync to skip_requests so customer sees them in Skip List and delivery sheet generator picks them up
       // Note: credit_amount is 0 because the monthly amount was already discounted upfront
-      const skipRecords = excluded_dates.map((dStr: string) => ({
+      const skipRecords = validExcludedDates.map((dStr: string) => ({
         subscription_id: existingSub.id,
         customer_id: user.id,
         skip_date: dStr,
@@ -263,21 +327,29 @@ export async function POST(request: Request) {
         credit_amount: 0,
         credit_month: `${dStr.slice(0, 7)}-01`
       }));
-      await adminSupabase.from('skip_requests').upsert(skipRecords, { onConflict: 'subscription_id,skip_date' });
+      const { data: upsertedSkips } = await adminSupabase
+        .from('skip_requests')
+        .upsert(skipRecords, { onConflict: 'subscription_id,skip_date' })
+        .select('id, skip_date');
 
-      // Sync to daily_delivery_sheet so delivery operations recognize skipped days
-      const deliveryRows = excluded_dates.map((dStr: string) => ({
-        delivery_date: dStr,
-        customer_id: user.id,
-        subscription_id: existingSub.id,
-        regular_litres: Number(quantity) || existingSub.quantity_litres,
-        extra_litres: 0,
-        total_litres: 0,
-        is_skip: true,
-        is_extra: false,
-        delivery_status: 'skipped'
-      }));
-      await adminSupabase.from('daily_delivery_sheet').upsert(deliveryRows, { onConflict: 'delivery_date,subscription_id' });
+      // Only update daily_delivery_sheet rows that ALREADY exist for this date (do not pre-create unpaid future rows)
+      const skipIdByDate = new Map<string, string>((upsertedSkips || []).map((s: any) => [s.skip_date, s.id]));
+      for (const dStr of validExcludedDates) {
+        const existingRow = existingSheetByDate.get(dStr);
+        if (existingRow && !staleSheetIdsToDelete.includes(existingRow.id)) {
+          const extraL = Number(existingRow.extra_litres || 0);
+          await adminSupabase
+            .from('daily_delivery_sheet')
+            .update({
+              is_skip: true,
+              skip_id: skipIdByDate.get(dStr) || null,
+              regular_litres: 0,
+              total_litres: extraL,
+              delivery_status: 'skipped'
+            })
+            .eq('id', existingRow.id);
+        }
+      }
     }
 
     // 8. Fetch the billing_month_id to return to the frontend
