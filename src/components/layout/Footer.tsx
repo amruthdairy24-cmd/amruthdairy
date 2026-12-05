@@ -29,7 +29,6 @@ const footerLinks = {
     { label: 'About Us', href: '/#about-us' },
     { label: 'Our Story', href: '/our-story' },
     { label: 'How It Works', href: '/#about-us' },
-    { label: 'Admin Panel', href: '/admin' },
   ],
   Legal: [
     { label: 'Privacy Policy', href: '/privacy' },
